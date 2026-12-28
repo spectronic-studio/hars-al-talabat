@@ -529,6 +529,7 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
           </div>
         </div>
         <div class="topbar-actions">
+          <span class="today-chip" id="syncBadge" hidden></span>
           <span class="today-chip" id="todayChip"></span>
           <button class="icon-btn" id="btnLang" title="FR / عربي">FR</button>
           <button class="btn btn-primary" id="btnNewOrderTop"><svg class="ic"><use href="#i-plus"/></svg><span data-i18n="newOrder">طلب جديد</span></button>
@@ -864,6 +865,129 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
     trackId: null
   };
 
+  /* ---------- مزامنة الخادم (رابط تأكيد الزبون يُحدّث اللوحة تلقائياً) ---------- */
+  const SHOP_KEY_STORAGE = 'orderguard_shop_key';
+  let sync = {
+    online: false,
+    key: '',
+    rev: 0,
+    timer: null,
+    pushTimer: null,
+    pushing: false,
+    suppress: false
+  };
+  function randomKey(n = 24){
+    const b = new Uint8Array(n);
+    if(globalThis.crypto?.getRandomValues) crypto.getRandomValues(b);
+    else for(let i=0;i<n;i++) b[i] = Math.floor(Math.random()*256);
+    return Array.from(b, x => x.toString(16).padStart(2,'0')).join('').slice(0, 32);
+  }
+  function ensureTokens(){
+    let changed = false;
+    state.orders.forEach(o => {
+      if(!o.confirmToken || !/^[a-f0-9]{24,64}$/.test(o.confirmToken)){
+        o.confirmToken = randomKey(16);
+        changed = true;
+      }
+    });
+    return changed;
+  }
+  function confirmLink(o){
+    if(!sync.online || !o?.confirmToken) return '';
+    return `${location.origin}/c/${o.confirmToken}`;
+  }
+  async function apiFetch(path, opts = {}){
+    const r = await fetch(path, { cache:'no-store', ...opts });
+    const ct = r.headers.get('content-type') || '';
+    const data = ct.includes('application/json') ? await r.json() : null;
+    return { ok: r.ok, status: r.status, data };
+  }
+  function applyRemote(remote, announce = true){
+    const before = new Map(state.orders.map(o => [o.id, o.confirmDecision]));
+    state = remote.state;
+    sync.rev = remote.rev;
+    sync.suppress = true;
+    try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(_){}
+    sync.suppress = false;
+    if(announce){
+      state.orders.forEach(o => {
+        const prev = before.get(o.id);
+        if(o.confirmDecision && o.confirmDecision !== prev){
+          toast(o.confirmDecision === 'confirmed'
+            ? `الزبون ${o.customer} أكّد طلبه ${o.code} عبر الرابط ✓`
+            : `الزبون ${o.customer} تراجع عن الطلب ${o.code}`);
+        }
+      });
+    }
+    render();
+  }
+  async function pushState(){
+    if(!sync.online || sync.suppress) return;
+    if(sync.pushing) return;
+    sync.pushing = true;
+    const had = ensureTokens();
+    try{
+      const r = await apiFetch('/api/state', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ key: sync.key, state, baseRev: sync.rev })
+      });
+      if(r.ok && r.data?.rev){ sync.rev = r.data.rev; }
+      else if(r.status === 409 && r.data?.state){ applyRemote(r.data, false); }
+      else if(!r.ok){ sync.online = false; updateSyncBadge(); }
+      if(had && !sync.suppress){ try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(_){} }
+    }catch(_){ sync.online = false; updateSyncBadge(); }
+    finally{ sync.pushing = false; }
+  }
+  function schedulePush(){
+    if(!sync.online) return;
+    clearTimeout(sync.pushTimer);
+    sync.pushTimer = setTimeout(pushState, 350);
+  }
+  async function pollState(){
+    if(!sync.online || document.hidden) return;
+    try{
+      const r = await apiFetch('/api/state?key=' + encodeURIComponent(sync.key));
+      if(r.ok && r.data?.state && Number(r.data.rev) > sync.rev) applyRemote(r.data, true);
+      else if(r.status === 404){ // البُعد عن الخادم: نعيد إنشاء مساحة العمل من البيانات الحالية
+        await pushState();
+      }
+    }catch(_){}
+  }
+  function updateSyncBadge(){
+    const el = document.getElementById('syncBadge');
+    if(el){
+      el.textContent = sync.online
+        ? (state.lang === 'fr' ? 'Connecté · confirmation auto' : 'متصل · التأكيد يُحدّث تلقائياً')
+        : '';
+      el.hidden = !sync.online;
+    }
+  }
+  async function initSync(){
+    try{
+      const h = await apiFetch('/api/health');
+      if(!h.ok || !h.data?.ok) return;
+      sync.online = true;
+      const params = new URLSearchParams(location.search);
+      sync.key = params.get('key') || localStorage.getItem(SHOP_KEY_STORAGE) || randomKey();
+      if(!validShopKey(sync.key)) sync.key = randomKey();
+      localStorage.setItem(SHOP_KEY_STORAGE, sync.key);
+      const r = await apiFetch('/api/state?key=' + encodeURIComponent(sync.key));
+      if(r.ok && r.data?.state && Array.isArray(r.data.state.orders)){
+        applyRemote(r.data, false);
+        ensureTokens();
+      }else{
+        const had = ensureTokens();
+        if(had){ try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(_){} }
+        await pushState();
+      }
+      sync.timer = setInterval(pollState, 6000);
+      document.addEventListener('visibilitychange', () => { if(!document.hidden) pollState(); });
+      updateSyncBadge();
+    }catch(_){ sync.online = false; }
+  }
+  function validShopKey(k){ return /^[A-Za-z0-9_-]{12,64}$/.test(k); }
+
   function load(){
     try{
       const raw = localStorage.getItem(KEY);
@@ -881,8 +1005,11 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
     return { settings: structuredClone(DEFAULT_SETTINGS), orders: makeDemoOrders(), demo:true };
   }
   function save(){
-    try{ localStorage.setItem(KEY, JSON.stringify(state)); }
-    catch(e){ toast('تعذّر الحفظ في المتصفح، صدّر نسخة احتياطية من الإعدادات'); }
+    if(!sync.suppress){
+      try{ localStorage.setItem(KEY, JSON.stringify(state)); }
+      catch(e){ toast('تعذّر الحفظ في المتصفح، صدّر نسخة احتياطية من الإعدادات'); }
+      schedulePush();
+    }
   }
   function t(k){ return I18N[state.lang || 'ar'][k] || k; }
   function esc(v){
@@ -926,11 +1053,19 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
       .replace(/\{commune\}/g, o.commune || '')
       .replace(/\{code\}/g, o.code || '')
       .replace(/\{carrier\}/g, carrierName(o.carrier))
-      .replace(/\{tracking\}/g, o.tracking || '—');
+      .replace(/\{tracking\}/g, o.tracking || '—')
+      .replace(/\{confirmLink\}/g, confirmLink(o));
   }
   function confirmMessage(o){
     const s = state.settings;
-    return fillTemplate(state.lang === 'fr' ? s.confirmFr : s.confirmAr, o);
+    let msg = fillTemplate(state.lang === 'fr' ? s.confirmFr : s.confirmAr, o);
+    const link = confirmLink(o);
+    if(link && !msg.includes('{confirmLink}') && !msg.includes(link)){
+      msg += state.lang === 'fr'
+        ? `\n\nConfirmez votre commande en un clic : ${link}`
+        : `\n\nأكّد طلبك بضغطة واحدة من هنا: ${link}`;
+    }
+    return msg;
   }
   function trackMessage(o){
     const s = state.settings;
@@ -1009,6 +1144,7 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
     document.getElementById('viewSubtitle').textContent = t(v.sub);
     document.getElementById('btnLang').textContent = state.lang === 'fr' ? 'عربي' : 'FR';
     document.getElementById('todayChip').textContent = new Date().toLocaleDateString(state.lang === 'fr' ? 'fr-DZ' : 'ar-DZ', { weekday:'long', day:'numeric', month:'long' });
+    updateSyncBadge();
     document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === ui.view));
     document.getElementById('badgeOrders').textContent = state.orders.length;
     document.getElementById('badgeConfirm').textContent = state.orders.filter(o => o.status === 'wait' || o.status === 'new').length;
@@ -1189,6 +1325,8 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
         <div class="oc-total num">${money(orderTotal(o))}</div></div>
       <div class="oc-line"><strong>${esc(o.product)}</strong> × ${o.qty} · ${esc(o.channel)}</div>
       <div class="oc-line">📍 ${esc(o.commune)} / ${esc(o.wilaya)} · ${esc(carrierName(o.carrier))}</div>
+      ${o.confirmDecision === 'confirmed' ? `<div class="oc-line"><span class="chip" style="background:#E5EFE5;color:#2E7D4F">${state.lang==='fr'?'✓ Confirmé par le client':'✓ الزبون أكّد عبر الرابط'}</span></div>` : ''}
+      ${o.confirmDecision === 'declined' ? `<div class="oc-line"><span class="chip" style="background:#F7E6E4;color:#B03A2E">${state.lang==='fr'?'Client s’est désisté':'تراجع الزبون عبر الرابط'}</span></div>` : ''}
       ${o.tracking ? `<div class="oc-line"><span class="chip num" dir="ltr">${esc(o.tracking)}</span></div>` : ''}
       ${col==='wait' ? `<div class="oc-actions">
         <button class="btn btn-wa btn-sm" data-wa="${o.id}"><svg class="ic"><use href="#i-whatsapp"/></svg>${t('wa')}</button>
@@ -1211,9 +1349,13 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
     const col = (key,title,list,icon) => `
       <div class="queue-col"><div class="queue-head"><h3><svg class="ic"><use href="#i-${icon}"/></svg>${title}</h3><span class="queue-count num">${list.length}</span></div>
       <div class="queue-list">${list.length ? list.map(o=>queueCard(o,key)).join('') : `<p class="muted" style="text-align:center;padding:22px 0">${state.lang==='fr'?'Rien ici':'فارغ'}</p>`}</div></div>`;
-    return `<div class="note" style="margin:0 0 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">${state.lang==='fr'
-      ? 'Étape clé : envoyez le message de confirmation au client AVANT de déposer le colis. Cela réduit le taux de refus de 5 à 10 points.'
-      : 'الخطوة اللي تفرّق: أرسل رسالة التأكيد للزبون <strong>قبل</strong> ما تودّع الطرد عند الناقل. هذي وحدها تخفّض الرفض 5 إلى 10 نقاط.'}
+    return `<div class="note" style="margin:0 0 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">${sync.online
+      ? (state.lang==='fr'
+        ? 'Envoyez le message au client : il confirme en un clic depuis son téléphone, et le colis passe <strong>automatiquement</strong> dans « Confirmées ».'
+        : 'أرسل رسالة التأكيد للزبون: يضغط «أكّد طلبي» من موبايله، والطلب ينتقل <strong>تلقائياً</strong> إلى «مؤكّد · جاهز للإرسال» بلا متابعة منك.')
+      : (state.lang==='fr'
+        ? 'Étape clé : envoyez le message de confirmation au client AVANT de déposer le colis. Cela réduit le taux de refus de 5 à 10 points.'
+        : 'الخطوة اللي تفرّق: أرسل رسالة التأكيد للزبون <strong>قبل</strong> ما تودّع الطرد عند الناقل. هذي وحدها تخفّض الرفض 5 إلى 10 نقاط.')}
       <div style="margin-inline-start:auto;display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn btn-soft btn-sm" id="btnBatchSlips"><svg class="ic"><use href="#i-print"/></svg>${t('batchSlips')}</button>
         <button class="btn btn-ghost btn-sm" id="btnConfirmYalidine"><svg class="ic"><use href="#i-download"/></svg>${t('exportYalidine')}</button></div></div>
@@ -1605,9 +1747,11 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
         <span>💰 <strong class="num">${money(orderTotal(o))}</strong></span>
       </div>
       <div class="confirm-preview" id="confirmText">${esc(confirmMessage(o))}</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
+      ${confirmLink(o) ? `<p class="muted" style="margin:8px 0 0;font-size:12px">${state.lang==='fr'?'Lien de confirmation du client :':'رابط تأكيد الزبون:'} <span dir="ltr">${esc(confirmLink(o))}</span></p>` : ''}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
         ${url ? `<a class="btn btn-wa" href="${url}" target="_blank" rel="noopener"><svg class="ic"><use href="#i-whatsapp"/></svg>${t('openWa')}</a>` : `<span class="chip">رقم الهاتف غير صالح لواتساب</span>`}
         <button class="btn btn-ghost" id="btnCopyMsg"><svg class="ic"><use href="#i-copy"/></svg>${t('copy')}</button>
+        ${confirmLink(o) ? `<button class="btn btn-soft" id="btnCopyLink">${state.lang==='fr'?'Copier le lien':'نسخ رابط التأكيد'}</button>` : ''}
       </div>
       <div class="confirm-actions">
         <button class="btn btn-ok" id="btnMarkConfirmed"><svg class="ic"><use href="#i-check"/></svg>${t('customerConfirmed')}</button>
@@ -2102,6 +2246,14 @@ Qté: 1
       try{ await navigator.clipboard.writeText(txt); toast('تم نسخ الرسالة'); }
       catch(_){ const ta=document.createElement('textarea'); ta.value=txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('تم نسخ الرسالة'); }
     });
+    const copyLink = $('#btnCopyLink');
+    if(copyLink) copyLink.addEventListener('click', async () => {
+      const o = state.orders.find(x => x.id === ui.confirmId);
+      const txt = o ? confirmLink(o) : '';
+      if(!txt) return;
+      try{ await navigator.clipboard.writeText(txt); toast('تم نسخ رابط التأكيد'); }
+      catch(_){ const ta=document.createElement('textarea'); ta.value=txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('تم نسخ رابط التأكيد'); }
+    });
     const mc = $('#btnMarkConfirmed');
     if(mc) mc.addEventListener('click', () => { const id=ui.confirmId; closeModal('confirmModal'); setStatus(id,'confirmed'); });
     const mr = $('#btnMarkRefused');
@@ -2160,6 +2312,7 @@ Qté: 1
   if(!state.lang) state.lang = 'ar';
   save();
   render();
+  initSync();
 })();
 
 </script>
