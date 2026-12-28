@@ -671,6 +671,47 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
     </div>
   </div>
 
+  <!-- جولة أول دخول + مساعد الشرح -->
+  <div class="modal-wrap" id="tourModal" aria-hidden="true">
+    <div class="modal modal-sm" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <div><h2 id="tourTitle">جولة سريعة</h2><p class="muted" id="tourStep"></p></div>
+        <button class="icon-btn" id="tourClose"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div style="text-align:center;padding:6px 2px 2px">
+          <div id="tourIcon" style="width:64px;height:64px;margin:0 auto 14px;border-radius:20px;background:var(--brown-700);color:#F6F1E9;display:grid;place-items:center;font-size:28px"></div>
+          <h3 id="tourHead" style="margin:0 0 8px;color:var(--brown-900)"></h3>
+          <p id="tourBody" style="margin:0;color:var(--muted);font-size:14px;line-height:1.8"></p>
+          <div id="tourDots" style="display:flex;gap:6px;justify-content:center;margin:18px 0 4px"></div>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="tourSkip">تخطي الجولة</button>
+        <span style="flex:1"></span>
+        <button class="btn btn-ghost" id="tourBack">السابق</button>
+        <button class="btn btn-primary" id="tourNext">التالي</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-wrap" id="botModal" aria-hidden="true">
+    <div class="modal modal-sm" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <div><h2 id="botTitle">مساعد حارس الطلبات</h2><p class="muted" id="botSub">اشرح لك كل زر في هذه الصفحة</p></div>
+        <button class="icon-btn" data-close="botModal"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="modal-body" id="botBody"></div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="botReplay">إعادة الجولة من الأول</button>
+        <span style="flex:1"></span>
+        <button class="btn btn-primary" data-close="botModal">فهمت</button>
+      </div>
+    </div>
+  </div>
+
+  <button id="botFab" class="btn btn-primary" style="position:fixed;bottom:18px;inset-inline-start:18px;z-index:1200;border-radius:999px;padding:12px 18px;box-shadow:0 10px 24px rgba(90,67,46,.35)"><svg class="ic"><use href="#i-spark"/></svg><span id="botFabLabel">اشرح لي</span></button>
+
   <!-- الإشعارات -->
   <div class="toasts" id="toasts" aria-live="polite"></div>
 
@@ -2318,6 +2359,125 @@ Qté: 1
     if(ps) ps.addEventListener('click', () => window.print());
   }
 
+  /* ---------- جولة أول دخول + مساعد يشرح الأزرار ---------- */
+  const TOUR_KEY = 'orderguard_tour_v1';
+  const TOUR_STEPS = [
+    { icon:'✓', arT:'أهلاً بك في حارس الطلبات', frT:'Bienvenue sur Hars Al Talabat',
+      ar:'الفكرة كلها في 3 خطوات: <strong>طلب يوصلك</strong> ← <strong>الزبون يؤكّد بنفسه</strong> ← <strong>تصدّر للناقل</strong>. الجولة تشرح كل زر، وتقدر تعيدها في أي وقت من زر «اشرح لي».',
+      fr:'Le principe en 3 étapes : <strong>une commande arrive</strong> ← <strong>le client confirme lui-même</strong> ← <strong>vous exportez chez le transporteur</strong>.' },
+    { icon:'✎', arT:'الإضافة السريعة باللصق', frT:'Ajout rapide par collage',
+      ar:'في الأعلى: الصق رسالة زبون واحدة من انستغرام أو واتساب واضغط Enter. التطبيق يستخرج الاسم والهاتف والمنتج والسعر والولاية، ويعرضهم كشرائح للمراجعة قبل الإضافة. وزر «استيراد باللصق» يعالج عدة رسائل دفعة واحدة.',
+      fr:'Collez le message d’un client (Instagram/WhatsApp) et appuyez sur Entrée : le nom, le téléphone, le produit, le prix et la wilaya sont extraits pour relecture.' },
+    { icon:'+', arT:'طلب جديد (يدوي)', frT:'Nouvelle commande (manuelle)',
+      ar:'زر «طلب جديد» يفتح نموذجاً كاملاً: الزبون، الهاتف، المنتج، السعر، الولاية، البلدية، الناقل ونوع التوصيل. أجرة التوصيل تُملأ وحدها حسب الولاية.',
+      fr:'Le bouton « Nouvelle commande » ouvre un formulaire complet. Les frais de livraison se remplissent selon la wilaya.' },
+    { icon:'☰', arT:'كل الطلبات', frT:'Toutes les commandes',
+      ar:'هنا كل الطلبات: ابحث بالاسم أو الهاتف، صفِّ بالحالة أو الناقل أو الولاية، غيّر الحالة من القائمة الصغيرة، وعدّل أو احذف أي طلب من أيقوناته.',
+      fr:'Recherchez et filtrez par statut, transporteur ou wilaya. Modifiez ou supprimez une commande grâce à ses icônes.' },
+    { icon:'✓', arT:'طابور التأكيد + واتساب', frT:'File de confirmation + WhatsApp',
+      ar:'هذا قلب التطبيق. زر «واتساب» يفتح رسالة جاهزة باسم الزبون ومنتجه والمبلغ، وفيها رابط تأكيد خاص. أرسلها، ثم انتظر — لا ترسل الطرد للناقل قبل ردّ الزبون.',
+      fr:'Le bouton WhatsApp ouvre un message prêt avec un lien de confirmation propre au client. Attendez sa réponse avant tout envoi.' },
+    { icon:'♥', arT:'الزبون يؤكّد بنفسه', frT:'Le client confirme lui-même',
+      ar:'الزبون يفتح الرابط من موبايله، يرى طلبته بوضوح، ويضغط «أكّد طلبي». فوراً يتحول الطلب عندك إلى «مؤكّد · جاهز للإرسال» وتنبيه يصلك — بلا ما تتابع بيدك. وإن ضغط «تراجعت» يُلغى وحده قبل أي تكلفة.',
+      fr:'Le client clique « Je confirme » depuis son téléphone : la commande passe seule en « Confirmée ». S’il se désiste, elle est annulée avant tout coût.' },
+    { icon:'🖨', arT:'البونات وتصدير Yalidine', frT:'Bons et export Yalidine',
+      ar:'من طابور التأكيد: «طباعة بونات المؤكدة» تطبع كل البونات دفعة واحدة، و«تصدير Yalidine» ينزّل ملف CSV جاهزاً للناقل بالطلبات المؤكدة فقط.',
+      fr:'« Imprimer les bons » imprime tous les bons confirmés. « Exporter Yalidine » génère le CSV des commandes confirmées uniquement.' },
+    { icon:'⌂', arT:'صفحة طلب COD للزبائن', frT:'Page de commande COD',
+      ar:'في الإعدادات: اكتب منتجك وسعره وانسخ رابط صفحة الطلب، ضعه في بايو انستغرام أو تحت منشوراتك. الزبون يعمّر الاسم والهاتف والولاية، والطلب يدخل لوحتك مباشرة. جرّبها من الرابط التجريبي:',
+      fr:'Dans les réglages, copiez le lien de votre page de commande et mettez-le dans votre bio ou vos publications. Les commandes arrivent directement sur votre tableau de bord.' },
+    { icon:'↺', arT:'المرتجعات، الردود، الإعدادات', frT:'Retours, réponses, réglages',
+      ar:'«المرتجعات والتكلفة» تسجّل سبب كل رفض وخسارته بالدينار. «الردود الجاهزة» نصوص جاهزة للنسخ أو واتساب. وفي «الإعدادات»: اسم المتجر، تكاليفك، ناقلونك، نص التأكيد، اللغة، والنسخ الاحتياطي JSON.',
+      fr:'« Retours » enregistre chaque refus et son coût en DA. « Réponses rapides » sont prêtes à copier. Les réglages contiennent votre boutique, vos coûts, votre transporteur, la langue et la sauvegarde.' }
+  ];
+  let tourIdx = 0;
+  function tourText(step, which){ return state.lang === 'fr' ? step[which === 't' ? 'frT' : 'fr'] : step[which === 't' ? 'arT' : 'ar']; }
+  function renderTourStep(){
+    const s = TOUR_STEPS[tourIdx];
+    document.getElementById('tourTitle').textContent = state.lang === 'fr' ? 'Visite guidée' : 'جولة سريعة';
+    document.getElementById('tourStep').textContent = `${tourIdx + 1} / ${TOUR_STEPS.length}`;
+    document.getElementById('tourIcon').textContent = s.icon;
+    document.getElementById('tourHead').textContent = tourText(s, 't');
+    document.getElementById('tourBody').innerHTML = tourText(s, 'b');
+    document.getElementById('tourDots').innerHTML = TOUR_STEPS.map((_, i) =>
+      `<span style="width:${i === tourIdx ? 22 : 8}px;height:8px;border-radius:99px;background:${i === tourIdx ? 'var(--brown-700)' : '#DDD2BE'};transition:.2s"></span>`).join('');
+    document.getElementById('tourBack').style.visibility = tourIdx === 0 ? 'hidden' : 'visible';
+    document.getElementById('tourNext').textContent = tourIdx === TOUR_STEPS.length - 1
+      ? (state.lang === 'fr' ? 'Terminer' : 'ابدأ العمل')
+      : (state.lang === 'fr' ? 'Suivant' : 'التالي');
+    document.getElementById('tourSkip').textContent = state.lang === 'fr' ? 'Passer' : 'تخطي الجولة';
+  }
+  function finishTour(){
+    try{ localStorage.setItem(TOUR_KEY, '1'); }catch(_){}
+    closeModal('tourModal');
+  }
+  function startTour(){
+    tourIdx = 0;
+    renderTourStep();
+    openModal('tourModal');
+  }
+  function maybeShowTour(){
+    let done = false;
+    try{ done = localStorage.getItem(TOUR_KEY) === '1'; }catch(_){}
+    if(!done) setTimeout(startTour, 700);
+  }
+  const VIEW_HELP = {
+    dashboard: [
+      ['الإضافة السريعة باللصق','الصق رسالة زبون (سطر واحد) واضغط Enter: يستخرج التطبيق الاسم والهاتف والمنتج والسعر والولاية للمراجعة.'],
+      ['استيراد باللصق','نفس الفكرة لكن لعدة رسائل دفعة واحدة، مع استبعاد المكرر تلقائياً.'],
+      ['البطاقات الأربع','طلبات اليوم، بانتظار التأكيد، نسبة المرتجعات، والتوفير التقديري بالدينار.'],
+      ['تقرير آخر 7 أيام','كم وصل، كم أُكّد، كم رجع — وأهم أسباب الرفض.'],
+      ['أعلى الولايات خسارة','أين تخسر أكثر من المرتجعات، بالدينار.']
+    ],
+    orders: [
+      ['بحث وتصفية','بالنص (اسم/هاتف) أو بالحالة أو الناقل أو الولاية.'],
+      ['القائمة الصغيرة','تغيّر حالة الطلب بضغطة: بانتظار، مؤكد، مُرسل، مُسلّم، مرتجع، ملغي.'],
+      ['أزرار البطاقة','واتساب (تأكيد)، البون (طباعة)، التعديل والحذف بالقلم وسلة المهملات.']
+    ],
+    confirm: [
+      ['زر واتساب','يفتح رسالة تأكيد جاهزة فيها رابط خاص بالزبون. أرسلها ثم انتظر رده — لا تُرسل الطرد قبل التأكيد.'],
+      ['تأكيد (الأخضر)','للحالة التي أكّدت فيها مع الزبون هاتفياً/مباشرة خارج الرابط.'],
+      ['تأكّد بالرابط','إذا ضغط الزبون «أكّد طلبي» يتحرك الطلب وحده لعمود «مؤكد» — سترى شارة «الزبون أكّد عبر الرابط».'],
+      ['طباعة البونات / تصدير Yalidine','للطبات المؤكدة فقط، جاهزة للإلصاق عند الناقل.']
+    ],
+    returns: [
+      ['تسجيل الرفض','اختر سبب الرفض لكل طرد راجع: التكلفة تُحسب من إعداداتك (أجرة ولاية + تغليف + وقت تحضير).'],
+      ['سبب الرفض','يساعدك تكتشف النمط: رقم خاطئ؟ لا يردّ؟ غيّر رأيه؟ ثم تعالج السبب.']
+    ],
+    replies: [
+      ['الردود الجاهزة','اختر طلباً من القائمة لتُملأ المتغيرات (الاسم، المنتج، المبلغ) ثم انسخ أو افتح واتساب.'],
+      ['تعديل النصوص','حرّر أي رد بصوت متجرك؛ يُحفظ تلقائياً.']
+    ],
+    carriers: [
+      ['جدول الأجور','أجرة التوصيل لكل ولاية حسب الناقل — تُملأ تلقائياً في الطلبات الجديدة. عدّلها بأسعار عقدك.']
+    ],
+    value: [
+      ['حاسبة العائد','أدخل عدد طلباتك ومتوسط السلة ونسبة الرفض: ترى كم تخسر الآن وكم يوفّر التأكيد، بعد خصم الاشتراك. افتراض متحفظ (7 نقاط) وليس ضمان ربح.']
+    ],
+    settings: [
+      ['بيانات المتجر','اسم المتجر ورقمه — يظهران في البونات والرسائل.'],
+      ['صفحة طلب COD','اكتب المنتج المعروض وسعره، ثم انسخ الرابط وضعه في البايو/المنشورات: طلبات الزبائن تدخل لوحتك مباشرة.'],
+      ['تكلفة الطرد المرتجع','أرقامك الخاصة لحساب خسارة الرفض بدقة (شمال/صحراء + تغليف + تحضير).'],
+      ['نص رسالة التأكيد','عدّل صيغة الرسالة؛ المتغيرات {name} {product} {total}... تُملأ تلقائياً.'],
+      ['النسخ الاحتياطي','صدّر JSON كاملاً قبل أي تغيير كبير، أو استورده لاسترجاعه.']
+    ]
+  };
+  function openBot(){
+    const fr = state.lang === 'fr';
+    const rows = (VIEW_HELP[ui.view] || VIEW_HELP.dashboard).map(([a, b]) =>
+      `<div style="padding:10px 0;border-top:1px solid var(--line,#E7DCC8)"><strong style="color:var(--brown-900)">${esc(a)}</strong><div class="muted" style="font-size:13px;margin-top:3px;line-height:1.7">${esc(b)}</div></div>`).join('');
+    const link = codOrderLink();
+    document.getElementById('botTitle').textContent = fr ? 'Assistant Hars Al Talabat' : 'مساعد حارس الطلبات';
+    document.getElementById('botSub').textContent = fr ? 'Voici chaque bouton de cette page' : `أزرار صفحة «${t(VIEWS[ui.view].title)}» مشروحة واحداً واحداً`;
+    document.getElementById('botBody').innerHTML = `
+      <p class="muted" style="margin:0 0 4px;font-size:13px">${fr ? 'En résumé : commande → confirmation du client → export chez le transporteur.' : 'باختصار: طلب يوصلك ← الزبون يؤكّد بالرابط ← تصدّر للناقل. والآن أزرار هذه الصفحة:'}</p>
+      ${rows}
+      ${link ? `<div class="note" style="margin-top:14px">${fr ? 'Votre page de commande (à mettre dans votre bio) :' : 'رابط صفحة طلب متجرك (ضعه في البايو):'}<br><span dir="ltr" style="word-break:break-all">${esc(link)}</span></div>` : ''}`;
+    document.getElementById('botReplay').textContent = fr ? 'Revoir la visite' : 'إعادة الجولة من الأول';
+    document.getElementById('botFabLabel').textContent = fr ? 'Explique-moi' : 'اشرح لي';
+    openModal('botModal');
+  }
+
   /* ---------- التهيئة العامة ---------- */
   document.querySelectorAll('.nav-item').forEach(b => b.addEventListener('click', () => {
     ui.view = b.dataset.view; render(); document.body.classList.remove('nav-open');
@@ -2356,6 +2516,15 @@ Qté: 1
   });
   document.getElementById('btnPrintBatch').addEventListener('click', () => window.print());
   document.getElementById('btnStartGo').addEventListener('click', commitStart);
+  document.getElementById('tourClose')?.addEventListener('click', finishTour);
+  document.getElementById('tourSkip')?.addEventListener('click', finishTour);
+  document.getElementById('tourBack')?.addEventListener('click', () => { if(tourIdx > 0){ tourIdx--; renderTourStep(); } });
+  document.getElementById('tourNext')?.addEventListener('click', () => {
+    if(tourIdx >= TOUR_STEPS.length - 1) finishTour();
+    else { tourIdx++; renderTourStep(); }
+  });
+  document.getElementById('botFab')?.addEventListener('click', openBot);
+  document.getElementById('botReplay')?.addEventListener('click', () => { closeModal('botModal'); startTour(); });
 
   // مزامنة حقل أجرة التوصيل عند تغيير الناقل/الولاية/النوع في نموذج الطلب
   document.getElementById('orderForm').addEventListener('change', e => {
@@ -2369,6 +2538,7 @@ Qté: 1
   save();
   render();
   initSync();
+  maybeShowTour();
 })();
 
 </script>
