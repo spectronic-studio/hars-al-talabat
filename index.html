@@ -851,7 +851,10 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
       { id:'poste', name:'Algérie Poste', note:'تغطية واسعة · بلا API', presets:{ 'الجزائر':250, 'البليدة':300, 'وهران':350 } }
     ],
     defaultShipFee: 700,
-    defaultCarrier: 'yalidine'
+    defaultCarrier: 'yalidine',
+    codProduct: '',
+    codUnitPrice: 0,
+    codNote: ''
   };
 
   /* ---------- الحالة ---------- */
@@ -895,6 +898,11 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
   function confirmLink(o){
     if(!sync.online || !o?.confirmToken) return '';
     return `${location.origin}/c/${o.confirmToken}`;
+  }
+  function codOrderLink(src = ''){
+    if(!sync.online || !sync.key) return '';
+    const q = src ? `?src=${encodeURIComponent(src)}` : '';
+    return `${location.origin}/o/${sync.key}${q}`;
   }
   async function apiFetch(path, opts = {}){
     const r = await fetch(path, { cache:'no-store', ...opts });
@@ -1190,6 +1198,29 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
         <span class="chart-lbl">${esc(d.label)}</span>
       </div>`).join('');
 
+    // تقرير آخر 7 أيام: وصل / أُكّد / رجع وسببه / التوفير التقديري
+    const weekAgo = daysAgo(7);
+    const wk = all.filter(o => o.createdAt >= weekAgo);
+    const wkReturned = wk.filter(o => o.status === 'returned');
+    const wkConfirmed = wk.filter(o => o.confirmDecision === 'confirmed' || o.confirmedAt);
+    const wkByReason = {};
+    wkReturned.forEach(o => { const r = o.returnedReason || 'refuse'; wkByReason[r] = (wkByReason[r]||0)+1; });
+    const wkSaved = Math.round(wkConfirmed.length * 0.07 * avgCost);
+    const wkLoss = wkReturned.reduce((s,o) => s + rtoCost(o), 0);
+    const wkReasons = Object.entries(wkByReason).sort((a,b)=>b[1]-a[1]).slice(0,3)
+      .map(([r,n]) => `<span class="chip">${esc(reasonLabel(r))} × ${n}</span>`).join(' ') || `<span class="muted">${state.lang==='fr'?'Aucun':'لا شيء'}</span>`;
+    const weekCard = `<div class="card" style="margin-bottom:16px">
+      <div class="card-head"><div class="card-title"><svg class="ic"><use href="#i-grid"/></svg>${state.lang==='fr'?'Bilan des 7 derniers jours':'تقرير آخر 7 أيام'}</div>
+      <span class="chip num">${money(wkSaved)} ${state.lang==='fr'?'économisé (est.)':'توفير تقديري'}</span></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;text-align:center">
+        <div><div style="font-size:24px;font-weight:800">${wk.length}</div><div class="cell-sub">${state.lang==='fr'?'Reçues':'طلبات وصلت'}</div></div>
+        <div><div style="font-size:24px;font-weight:800;color:var(--ok,#2E7D4F)">${wkConfirmed.length}</div><div class="cell-sub">${state.lang==='fr'?'Confirmées':'أُكّدت قبل الإرسال'}</div></div>
+        <div><div style="font-size:24px;font-weight:800;color:var(--bad)">${wkReturned.length}</div><div class="cell-sub">${state.lang==='fr'?'Retournées':'رجعت'}</div></div>
+        <div><div style="font-size:24px;font-weight:800">${money(wkLoss)}</div><div class="cell-sub">${state.lang==='fr'?'Perte retours':'خسارة المرتجعات'}</div></div>
+      </div>
+      <div style="margin-top:12px;font-size:12.5px;color:var(--muted)">${state.lang==='fr'?'Raisons principales :':'أهم أسباب الرفض:'} ${wkReasons}</div>
+    </div>`;
+
     // أعلى الولايات خسارة
     const byWil = {};
     returned.forEach(o => { byWil[o.wilaya] = (byWil[o.wilaya]||0) + rtoCost(o); });
@@ -1214,6 +1245,7 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
         <div class="kpi kpi-ok"><div class="kpi-top"><span>${t('kpiSaved')}</span><div class="kpi-icon"><svg class="ic"><use href="#i-wallet"/></svg></div></div>
           <div class="kpi-val num">${money(saved)}</div><div class="kpi-foot">${state.lang==='fr'?'Estimation · 7 pts de retours évités':'تقديري · منع ~7 نقاط رفض'}</div></div>
       </div>
+      ${weekCard}
 
       <div class="dash-grid">
         <div class="card">
@@ -1432,6 +1464,20 @@ input[type="range"]{width:100%;accent-color:var(--brown-700);cursor:pointer;heig
           <label class="field field-full"><span>${state.lang==='fr'?'Nom de la boutique':'اسم المتجر'}</span><input id="setShopName" value="${esc(s.shopName)}" /></label>
           <label class="field field-full"><span>${state.lang==='fr'?'Téléphone':'رقم المتجر'}</span><input id="setShopPhone" dir="ltr" value="${esc(s.shopPhone)}" /></label>
         </div>
+        <div class="section-head" style="margin:18px 0 8px"><h2 style="font-size:13.5px">${state.lang==='fr'?'Page de commande COD':'صفحة طلب COD للزبائن'}</h2></div>
+        <div class="form-grid" style="gap:12px">
+          <label class="field field-full"><span>${state.lang==='fr'?'Article vedette':'المنتج المعروض في صفحة الطلب'}</span><input id="setCodProduct" value="${esc(s.codProduct || '')}" placeholder="${state.lang==='fr'?'Ex. : Robe d’été':'مثال: فستان صيفي'}" /></label>
+          <label class="field"><span>${state.lang==='fr'?'Prix (DA)':'السعر (دج)'}</span><input id="setCodPrice" type="number" value="${s.codUnitPrice || 0}" /></label>
+          <label class="field"><span>${state.lang==='fr'?'Remarque':'ملاحظة تظهر للزبون'}</span><input id="setCodNote" value="${esc(s.codNote || '')}" placeholder="${state.lang==='fr'?'Paiement à la livraison':'الدفع عند الاستلام'}" /></label>
+        </div>
+        ${sync.online ? `<div class="note" style="margin-top:12px">${state.lang==='fr'
+          ? 'Lien à mettre dans vos publications / stories :<br><span dir="ltr" style="word-break:break-all">'
+          : 'الرابط الذي تضعه في المنشورات والقصص (الطلب يدخل الحارس مباشرة):<br><span dir="ltr" style="word-break:break-all">'}${esc(codOrderLink())}</span>
+          <div style="margin-top:8px"><button class="btn btn-soft btn-sm" id="btnCopyCodLink">${state.lang==='fr'?'Copier le lien':'نسخ رابط صفحة الطلب'}</button>
+          <a class="btn btn-ghost btn-sm" href="${esc(codOrderLink())}" target="_blank" rel="noopener">${state.lang==='fr'?'Aperçu':'معاينة الصفحة'}</a></div></div>`
+          : `<div class="note" style="margin-top:12px">${state.lang==='fr'
+            ? 'La page de commande publique fonctionne quand l’app est ouverte via le serveur (voir README). En mode local, ce lien n’est pas actif.'
+            : 'صفحة الطلب العامة تعمل عندما تُفتح التطبيق عبر الخادم (انظر README). في الوضع المحلي هذا الرابط غير فعّال.'}</div>`}
         <div class="section-head" style="margin:18px 0 8px"><h2 style="font-size:13.5px">${state.lang==='fr'?'Coût d’un refus':'تكلفة الطرد المرتجع'}</h2></div>
         <div class="form-grid" style="gap:12px">
           <label class="field"><span>${state.lang==='fr'?'Nord (DA)':'الشمال (دج)'}</span><input id="setNorth" type="number" value="${s.northReturnCost}" /></label>
@@ -2206,9 +2252,19 @@ Qté: 1
       s.packaging = Math.max(0,Number($('#setPack').value)||0);
       s.labor = Math.max(0,Number($('#setLabor').value)||0);
       s.defaultShipFee = Math.max(0,Number($('#setDefaultFee').value)||0);
+      if($('#setCodProduct')) s.codProduct = $('#setCodProduct').value.trim();
+      if($('#setCodPrice')) s.codUnitPrice = Math.max(0,Number($('#setCodPrice').value)||0);
+      if($('#setCodNote')) s.codNote = $('#setCodNote').value.trim();
       s.confirmAr = $('#setTplAr').value.trim() || DEFAULT_SETTINGS.confirmAr;
       s.confirmFr = $('#setTplFr').value.trim() || DEFAULT_SETTINGS.confirmFr;
       save(); render(); toast('تم حفظ الإعدادات');
+    });
+    const copyCod = $('#btnCopyCodLink');
+    if(copyCod) copyCod.addEventListener('click', async () => {
+      const txt = codOrderLink();
+      if(!txt) return;
+      try{ await navigator.clipboard.writeText(txt); toast('تم نسخ رابط صفحة الطلب'); }
+      catch(_){ const ta=document.createElement('textarea'); ta.value=txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); toast('تم نسخ رابط صفحة الطلب'); }
     });
     const expJson = $('#btnExportJson');
     if(expJson) expJson.addEventListener('click', () => {
